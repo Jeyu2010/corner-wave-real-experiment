@@ -5,6 +5,7 @@
 // Some servos keep holding after signal loss. Support the paddle before releasing.
 // P1=A0, P3=A2, servo=D9. Keep the electronics dry.
 // Water depth 6 cm, paddle-to-corner distance 74 cm.
+// Fast continuous sweep: 90 +/- 25 degrees, 1-second full cycle, no endpoint dwell.
 // 2 s quiet calibration, 1 s wave travel delay, 8 s energy measurement.
 #include <Arduino.h>
 #include <Servo.h>
@@ -14,8 +15,8 @@ Servo motor;
 const int MOTOR_PIN = 9;
 const int PINS[2] = {A0, A2};
 const int CENTER = 90;
-const int AMPLITUDE = 20;
-const uint32_t PERIOD_US = 2000000UL;
+const int AMPLITUDE = 25;
+const uint32_t PERIOD_US = 1000000UL;
 const uint32_t CAL_US = 2000000UL;
 const uint32_t WAIT_US = 1000000UL;
 const uint32_t MEASURE_US = 8000000UL;
@@ -94,6 +95,7 @@ void stopSignal() {
 void printHelp() {
   Serial.println(F("READY - Serial Monitor 115200 baud"));
   Serial.println(F("6 cm water, 74 cm distance"));
+  Serial.println(F("Paddle: 65 to 115 deg, 1.0 s/cycle, continuous triangle sweep."));
   Serial.println(F("s=start | c=center then release | x=stop signal now | t=sensor test | r=last result"));
 }
 
@@ -292,8 +294,18 @@ void loop() {
 
   if (now - lastServo >= SERVO_US) {
     lastServo = now;
-    float phase = TWO_PI * (elapsed % PERIOD_US) / PERIOD_US;
-    motor.write(CENTER + (int)round(AMPLITUDE * sin(phase)));
+    // Triangle wave: constant commanded angular speed and immediate reversal.
+    // Start at center, move toward +25 deg, then sweep back to -25 deg.
+    float phase = (float)(elapsed % PERIOD_US) / (float)PERIOD_US;
+    float offset;
+    if (phase < 0.25f) {
+      offset = 4.0f * AMPLITUDE * phase;
+    } else if (phase < 0.75f) {
+      offset = AMPLITUDE * (2.0f - 4.0f * phase);
+    } else {
+      offset = AMPLITUDE * (4.0f * phase - 4.0f);
+    }
+    motor.write(CENTER + (int)round(offset));
   }
 
   if (now - lastSample >= SAMPLE_US) {
