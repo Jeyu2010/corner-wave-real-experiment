@@ -1,7 +1,7 @@
-# Plot short piezo pulses on A0
+# Plot P1 and P3 during continuous paddle motion
 
-Shows the minimum and maximum from each 80 ms window in Serial Plotter. The testWave option generates a triangle for checking the display.
+Drives a 0.5 Hz sinusoidal sweep and plots two channels. The servo centers on startup and starts moving automatically after calibration.
 
-Open [PiezoPlot.ino](PiezoPlot/PiezoPlot.ino) in the Arduino IDE for the Uno R3. Use 115200 baud.
+Open [WaveTank_P1_P3.ino](WaveTank_P1_P3/WaveTank_P1_P3.ino) in the Arduino IDE for the Uno R3. Use 115200 baud.
 
 This branch preserves an earlier sketch. See [the final experiment and results](https://github.com/Jeyu2010/corner-wave-real-experiment/tree/main) for the recorded trials.
