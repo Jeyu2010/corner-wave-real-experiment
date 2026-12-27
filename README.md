@@ -1,7 +1,7 @@
-# Record timed trials with Serial Plotter and EEPROM
+# Run timed trials through Serial Monitor
 
-This earlier 8 cm configuration saves the last completed trial in EEPROM. It was recovered from the pasted Arduino source and saved with an Arduino sketch filename.
+Uses a nominal 6 cm water depth, a 0.5 Hz sweep and an 8 s measurement window. This version holds the center position when stopped.
 
-Open [WaveTank_Monitor_Plotter.ino](WaveTank_Monitor_Plotter/WaveTank_Monitor_Plotter.ino) in the Arduino IDE for the Uno R3. Use 115200 baud.
+Open [WaveTank_Experiment.ino](WaveTank_Experiment/WaveTank_Experiment.ino) in the Arduino IDE for the Uno R3. Use 115200 baud.
 
 This branch preserves an earlier sketch. See [the final experiment and results](https://github.com/Jeyu2010/corner-wave-real-experiment/tree/main) for the recorded trials.
