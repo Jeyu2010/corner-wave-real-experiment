@@ -1,5 +1,8 @@
 // Wave tank experiment - SERIAL MONITOR ONLY - 115200 baud.
-// s = start; c = stop and center; t = dry/raw sensor test; r = last result.
+// s = start; c = center for 0.5 s then stop pulses; x = stop pulses without centering.
+// t = raw sensor test with pulses off; r = last result in RAM.
+// No pulses at startup. Removing the AA supply is the only power cutoff.
+// Some servos keep holding after signal loss. Support the paddle before releasing.
 // P1=A0, P3=A2, servo=D9. Keep the electronics dry.
 // Water depth 6 cm, paddle-to-corner distance 74 cm.
 // 2 s quiet calibration, 1 s wave travel delay, 8 s energy measurement.
@@ -26,7 +29,11 @@ const float BIAS_OHM = 50000.0f;  // two 100k bias resistors in parallel
 // Change these only if the actual series resistors are different.
 const float SERIES_OHM[2] = {1000000.0f, 1000000.0f};
 
-enum Mode { IDLE, TESTING, CALIBRATING, RUNNING };
+enum Mode { IDLE, TESTING, SETTLING, CALIBRATING, RUNNING };
+uint32_t centerStart;
+bool releasePending = false;
+const uint32_t CENTER_US = 500000UL;
+const uint32_t SETTLE_US = 1000000UL;
 Mode mode = IDLE;
 uint32_t calStart, runStart, lastSample, lastServo, lastDisplay;
 uint32_t calN, sampleN;
@@ -47,15 +54,47 @@ int readPiezo(int pin) {
   return analogRead(pin);
 }
 
-void centerMotor() {
+// Set the next target before attaching so an old angle isn't replayed.
+void holdCenter() {
+  releasePending = false;
   motor.write(CENTER);
+  if (!motor.attached()) motor.attach(MOTOR_PIN);
+}
+
+void centerMotor() {
+  holdCenter();
   mode = IDLE;
+  centerStart = micros();
+  releasePending = true;
+}
+
+// Finish any pulse already in progress, then leave D9 low.
+// Called from loop(), never from an ISR. On the Uno, interrupts drive the pulses.
+void stopSignal() {
+  mode = IDLE;
+  releasePending = false;
+  if (motor.attached()) {
+    uint32_t since = micros();
+    while (true) {
+      bool timeout = micros() - since >= 3000UL;
+      noInterrupts();
+      if (digitalRead(MOTOR_PIN) == LOW || timeout) {
+        motor.detach();
+        digitalWrite(MOTOR_PIN, LOW);
+        interrupts();
+        break;
+      }
+      interrupts();
+    }
+  }
+  digitalWrite(MOTOR_PIN, LOW);
+  pinMode(MOTOR_PIN, OUTPUT);
 }
 
 void printHelp() {
   Serial.println(F("READY - Serial Monitor 115200 baud"));
   Serial.println(F("6 cm water, 74 cm distance"));
-  Serial.println(F("s=start | c=stop/center | t=sensor test | r=last result"));
+  Serial.println(F("s=start | c=center then release | x=stop signal now | t=sensor test | r=last result"));
 }
 
 void printResult() {
@@ -92,11 +131,17 @@ void printResult() {
   Serial.print(F("TOTAL estimated AC resistor-load energy (uJ): "));
   Serial.println(total, 6);
   Serial.println(F("Record the result now. Wait until the water is still."));
-  Serial.println(F("s=new trial | r=repeat result | t=sensor test | c=center"));
+  Serial.println(F("s=new trial | r=result | t=test | c=center then release | x=stop signal"));
 }
 
 void startTrial() {
-  centerMotor();
+  holdCenter();
+  centerStart = micros();
+  mode = SETTLING;
+  Serial.println(F("Centering for 1 s before calibration. x stops the signal."));
+}
+
+void beginCalibration() {
   for (int i = 0; i < 2; i++) {
     baseline[i] = calM2[i] = noiseVar[i] = sumSq[i] = 0;
     peak[i] = displayPeak[i] = 0;
@@ -112,7 +157,7 @@ void startTrial() {
 
 void beginWaves() {
   if (calN < 2) {
-    centerMotor();
+    stopSignal();
     Serial.println(F("ERROR: no calibration samples. Send t to test sensors."));
     return;
   }
@@ -126,10 +171,10 @@ void beginWaves() {
     if (baseline[i] < 400 || baseline[i] > 625) valid = false;
   }
   if (!valid) {
-    centerMotor();
+    stopSignal();
     Serial.println(F("ERROR: bias should be near 512 on both sensors."));
     Serial.println(F("Paddle has NOT started. Check 5V/GND and A0/A2 connections."));
-    Serial.println(F("Use t to view raw sensor readings; c to stop test."));
+    Serial.println(F("Use t for raw sensor readings, x to stop test."));
     return;
   }
 
@@ -164,36 +209,38 @@ void finishTrial() {
     lastResult.clipping[i] = clipped[i];
   }
   hasResult = true;
-  Serial.println(F("PADDLE STOPPED AND CENTERED."));
+  Serial.println(F("Trial done. Center requested, then D9 pulses will stop."));
   printResult();
 }
 
 void setup() {
   Serial.begin(115200);
-  motor.attach(MOTOR_PIN);
-  centerMotor();
+  stopSignal();
   printHelp();
 }
 
 void loop() {
   while (Serial.available()) {
     char command = Serial.read();
-    if (command == 'c' || command == 'C') {
+    if (command == 'x' || command == 'X') {
+      stopSignal();
+      Serial.println(F("D9 pulses OFF. Servo still has battery power. Trial stopped."));
+    } else if (command == 'c' || command == 'C') {
       centerMotor();
-      Serial.println(F("STOPPED. Motor centered. Any unfinished trial discarded."));
+      Serial.println(F("STOPPED. Center requested for 0.5 s, then pulses off."));
     } else if (command == 's' || command == 'S') {
       if (mode == IDLE || mode == TESTING) startTrial();
       else Serial.println(F("Trial already running. Send c to stop."));
     } else if (command == 't' || command == 'T') {
       if (mode == IDLE || mode == TESTING) {
-        centerMotor();
+        stopSignal();
         mode = TESTING;
         lastDisplay = micros() - TEST_US;
-        Serial.println(F("SENSOR TEST: motor centered; raw ADC values. Send c to stop."));
+        Serial.println(F("SENSOR TEST: D9 pulses off. Raw ADC values. Send x to stop."));
       } else Serial.println(F("Finish the trial or send c first."));
     } else if (command == 'r' || command == 'R') {
       if (mode == IDLE || mode == TESTING) {
-        centerMotor();
+        if (mode == TESTING) mode = IDLE;
         printResult();
       } else Serial.println(F("Wait until the trial finishes."));
     } else if (command != '\r' && command != '\n' && command != ' ') {
@@ -202,6 +249,14 @@ void loop() {
   }
 
   uint32_t now = micros();
+  if (releasePending && now - centerStart >= CENTER_US) {
+    stopSignal();
+    Serial.println(F("D9 pulses OFF. Servo still has battery power."));
+  }
+  if (mode == SETTLING) {
+    if (now - centerStart >= SETTLE_US) beginCalibration();
+    return;
+  }
   if (mode == TESTING) {
     if (now - lastDisplay >= TEST_US) {
       lastDisplay = now;
